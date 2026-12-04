@@ -1,0 +1,44 @@
+# Stage 0 - Build : compilation de LULESH 2.0 avec OpenMPI
+
+FROM ubuntu:22.04 AS build
+
+RUN apt-get update -y && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        g++ \
+        git \
+        libopenmpi-dev \
+        make \
+        openmpi-bin && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN git clone --depth 1 https://github.com/LLNL/LULESH.git /src/LULESH && \
+    cd /src/LULESH && \
+    make -j"$(nproc)" CXX="mpicxx -DUSE_MPI=1" && \
+    mkdir -p /app/bin && \
+    cp lulesh2.0 /app/bin/lulesh2.0
+
+FROM ubuntu:22.04 AS runtime
+
+RUN apt-get update -y && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        libgomp1 \
+        libopenmpi3 \
+        openmpi-bin && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /app/bin/lulesh2.0 /app/bin/lulesh2.0
+
+ENV OMPI_ALLOW_RUN_AS_ROOT=1 \
+    OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1 \
+    PATH=/app/bin:$PATH
+
+LABEL org.opencontainers.image.authors=catmull \
+    org.opencontainers.image.source=https://github.com/LLNL/LULESH \
+    org.opencontainers.image.title=hpc-lulesh \
+    org.opencontainers.image.version=v1.0-catmull
+
+ENTRYPOINT ["/app/bin/lulesh2.0"]
+
+CMD ["-s", "10", "-i", "10"]

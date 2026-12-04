@@ -1,0 +1,31 @@
+name: CI LULESH
+
+# a chaque git push, sur n'importe quelle branche
+on: push
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Installer hpccm, ansible et ansible-lint
+        run: pip install hpccm ansible ansible-lint
+
+      # recipe.py doit au moins etre du python valide...
+      - name: Syntaxe python de recipe.py
+        run: python -m py_compile recipe.py
+
+      # ...et hpccm doit reussir a en sortir un dockerfile
+      - name: Validation de la recette HPCCM
+        run: hpccm --recipe recipe.py --format docker > /dev/null
+
+      - name: Syntax-check du playbook
+        run: ansible-playbook --syntax-check -i localhost, deploy.yml
+
+      - name: ansible-lint du playbook
+        run: ansible-lint deploy.yml

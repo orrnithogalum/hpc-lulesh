@@ -1,0 +1,91 @@
+---
+# CHPS0902 - TP Test - Étape 2
+# Vérification, tagging et push OCI de l'image LULESH (exécution locale).
+#
+# Usage :
+#   export GHCR_TOKEN="$(gh auth token)"      # jeton avec le scope write:packages
+#   ansible-playbook -i localhost, deploy.yml
+#
+# Idempotence : chaque tâche ne rapporte "changed" que si elle modifie
+# réellement l'état (tag absent ou pointant ailleurs, identifiants différents,
+# couches non encore présentes sur le registre). Un second lancement
+# consécutif doit donc afficher changed=0.
+
+- name: Publication de l'image LULESH sur un registre OCI
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    # Python du venv qui exécute Ansible (contient le SDK Docker)
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+    user_id: "{{ lookup('ansible.builtin.env', 'USER') }}"
+    image_tag: "v1.0-{{ user_id }}"
+    local_image: "hpc-lulesh"
+
+    registry_url: "ghcr.io"
+    registry_user: "orrnithogalum"
+    registry_token: "{{ lookup('ansible.builtin.env', 'GHCR_TOKEN') }}"
+    remote_image: "{{ registry_url }}/{{ registry_user }}/hpc-lulesh"
+
+  tasks:
+    # ---------------------------------------------------------------- moteur
+    - name: Vérifier la présence du client Docker
+      ansible.builtin.command: docker --version
+      register: docker_cli
+      changed_when: false
+
+    - name: Vérifier que le démon Docker répond
+      community.docker.docker_host_info:
+      register: docker_host
+
+    - name: Afficher le moteur de conteneur détecté
+      ansible.builtin.debug:
+        msg: >-
+          {{ docker_cli.stdout }} - démon {{ docker_host.host_info.ServerVersion }}
+          ({{ docker_host.host_info.OperatingSystem }})
+
+    # ----------------------------------------------------------------- image
+    - name: Vérifier que l'image locale {{ local_image }}:{{ image_tag }} existe
+      community.docker.docker_image_info:
+        name: "{{ local_image }}:{{ image_tag }}"
+      register: local_info
+      failed_when: local_info.images | length == 0
+
+    - name: Appliquer le tag {{ image_tag }} pour le registre
+      community.docker.docker_image_tag:
+        name: "{{ local_image }}:{{ image_tag }}"
+        repository:
+          - "{{ remote_image }}:{{ image_tag }}"
+
+    # ---------------------------------------------------- registre et push
+    - name: Vérifier que le jeton du registre est fourni
+      ansible.builtin.assert:
+        that: registry_token | length > 0
+        fail_msg: "Variable d'environnement GHCR_TOKEN absente (export GHCR_TOKEN=$(gh auth token))"
+        quiet: true
+
+    - name: S'authentifier auprès de {{ registry_url }}
+      community.docker.docker_login:
+        registry_url: "{{ registry_url }}"
+        username: "{{ registry_user }}"
+        password: "{{ registry_token }}"
+      no_log: true
+
+    - name: Pousser {{ remote_image }}:{{ image_tag }}
+      community.docker.docker_image_push:
+        name: "{{ remote_image }}"
+        tag: "{{ image_tag }}"
+
+    # ---------------------------------------------------------------- digest
+    - name: Récupérer le digest OCI de l'image publiée
+      community.docker.docker_image_info:
+        name: "{{ remote_image }}:{{ image_tag }}"
+      register: remote_info
+
+    - name: Afficher l'URL et le digest SHA256
+      ansible.builtin.debug:
+        msg:
+          - "Image  : {{ remote_image }}:{{ image_tag }}"
+          - "Digest : {{ remote_info.images[0].RepoDigests | select('match', remote_image ~ '@') | first }}"

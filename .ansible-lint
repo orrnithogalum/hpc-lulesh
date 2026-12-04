@@ -1,0 +1,5 @@
+---
+# les noms de taches ont des variables au milieu (ex: "Pousser {{ remote_image }}:{{ image_tag }}")
+# c'est voulu pour avoir des logs lisibles, donc on ignore juste cette regle
+skip_list:
+  - name[template]
